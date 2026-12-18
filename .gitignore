@@ -1,6 +1,7 @@
 config.yaml
 template_settings.yaml
-charts/*.tgz
+*.tgx
+*.tgz
 .DS_Store
 tags
 .markdownlintrc
