@@ -7,7 +7,7 @@ the repository root, for example: `bash scripts/check_status.sh`.
 | --- | --- |
 | `backup_gitlab.sh` | Create a GitLab backup and copy it, with Rails secrets, to the host. |
 | `check_latest_stable.sh` | Compare local version pins, including the sibling Runner chart pin when present, with current stable upstream releases. |
-| `check_status.sh` | Wait for GitLab to be healthy and print diagnostics on timeout. |
+| `check_status.sh` | Wait for the GitLab Helm release and its workloads to be healthy; fail on a failed release and print diagnostics on timeout. |
 | `configure_gitlab_lan_ip.sh` | Safely add the configured GitLab LAN address as a persistent NetworkManager secondary address. |
 | `configure_gitlab_ssh_key.sh` | Add the local SSH public key to the local GitLab account. |
 | `configure_k3d_registry_pull.sh` | Allow k3d nodes to pull from the local GitLab Container Registry. |
@@ -46,7 +46,10 @@ the repository root, for example: `bash scripts/check_status.sh`.
   including when the deployed version is newer than its configured pin.
 - `check_status.sh`, `start_gitlab.sh`, `stop_gitlab.sh`, and the reset,
   deploy, certificate, and configuration helpers take their settings from
-  environment variables rather than command-line arguments.
+  environment variables rather than command-line arguments. `check_status.sh`
+  requires the `RELEASE_NAME` Helm release (default `gitlab`) to be `deployed`;
+  a failed or removed release exits immediately with diagnostics instead of
+  waiting for the timeout.
 - Take a backup before `reset_local.sh`, `reset_cluster.sh`, or the Registry metadata migration.
 - `reset_cluster.sh` is destructive; with its default settings it also removes unused Docker resources.
 - Run `bash scripts/docker_cleanup_safe.sh` once to install its idempotent daily per-user systemd timer. Later runs skip installation when that timer is enabled and active. The timer reclaims Docker space without deleting k3d/GitLab data and reports usage before and after cleanup.

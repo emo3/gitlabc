@@ -7,6 +7,7 @@ set -eo pipefail
 [[ "${TRACE}" ]] && set -x
 
 NAMESPACE="${NAMESPACE:-gitlab}"
+RELEASE_NAME="${RELEASE_NAME:-gitlab}"
 TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-720}"
 SLEEP_SECONDS="${SLEEP_SECONDS:-30}"
 KUBECTL_REQUEST_TIMEOUT="${KUBECTL_REQUEST_TIMEOUT:-5s}"
@@ -48,6 +49,22 @@ function print_api_error() {
 
   error="$(kubectl --context "${KUBE_CONTEXT}" --request-timeout="${KUBECTL_REQUEST_TIMEOUT}" get --raw=/readyz 2>&1 > /dev/null || true)"
   echo "  Kubernetes API is unreachable: ${error:-readiness check failed}"
+}
+
+function helm_release_status() {
+  helm status "${RELEASE_NAME}" --namespace "${NAMESPACE}" --kube-context "${KUBE_CONTEXT}" 2>/dev/null \
+    | awk '/^STATUS:/ { sub(/^STATUS:[[:space:]]*/, ""); print; exit }'
+}
+
+function release_ready() {
+  [[ "$(helm_release_status)" == "deployed" ]]
+}
+
+function release_failed() {
+  case "$(helm_release_status)" in
+    failed|uninstalled|uninstalling|superseded) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 function pods_ready() {
@@ -96,6 +113,7 @@ function print_wait_reasons() {
   local pods
   local not_ready_pods
   local not_ready_jobs
+  local release_status
 
   pods="$(workload_pods --no-headers 2>/dev/null)"
   if [[ -z "${pods}" ]]; then
@@ -120,6 +138,13 @@ function print_wait_reasons() {
         print "  job " $0
       }
     }')"
+
+  release_status="$(helm_release_status || true)"
+  if [[ -z "${release_status}" ]]; then
+    echo "  Helm release ${RELEASE_NAME} is missing"
+  elif [[ "${release_status}" != "deployed" ]]; then
+    echo "  Helm release ${RELEASE_NAME} status is ${release_status}"
+  fi
 
   if [[ -n "${not_ready_pods}" ]]; then
     echo "${not_ready_pods}"
@@ -153,14 +178,29 @@ function print_status() {
 }
 
 function print_issues() {
+  local heading="${1:-Timed out after ${TIMEOUT_SECONDS}s. Focused diagnostics:}"
+  local release_status
+
   echo ""
-  echo "Timed out after ${TIMEOUT_SECONDS}s. Focused diagnostics:"
+  echo "${heading}"
 
   if ! api_ready; then
     echo ""
     print_api_error
     echo "  Pod, job, ingress, and event diagnostics are unavailable until the API recovers."
     return
+  fi
+
+  echo ""
+  echo "== Helm release =="
+  release_status="$(helm_release_status || true)"
+  if [[ -n "${release_status}" ]]; then
+    echo "${RELEASE_NAME}: ${release_status}"
+    if [[ "${release_status}" != "deployed" ]]; then
+      echo "Run: helm status ${RELEASE_NAME} -n ${NAMESPACE} --kube-context ${KUBE_CONTEXT}"
+    fi
+  else
+    echo "Helm release '${RELEASE_NAME}' was not found."
   fi
 
   echo ""
@@ -257,7 +297,14 @@ while (( SECONDS < deadline )); do
     exit 1
   fi
 
-  if pods_ready && jobs_ready && ingress_ready; then
+  if release_failed; then
+    release_status="$(helm_release_status || true)"
+    echo "ERROR: Helm release '${RELEASE_NAME}' has status '${release_status}'."
+    print_issues "Helm release '${RELEASE_NAME}' is ${release_status}. Focused diagnostics:"
+    exit 1
+  fi
+
+  if release_ready && pods_ready && jobs_ready && ingress_ready; then
     echo "GitLab namespace is healthy."
     print_status
     exit 0
